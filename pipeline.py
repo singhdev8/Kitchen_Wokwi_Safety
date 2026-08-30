@@ -12,11 +12,11 @@ import os
 import subprocess
 import warnings
 from sklearn.ensemble import RandomForestClassifier
-from sklearn.model_selection import train_test_split, cross_val_score
+from sklearn.model_selection import StratifiedGroupKFold
 
 warnings.filterwarnings('ignore')
 
-BASE      = '/Users/devkaransinghsarkaria/kitchen_safety'
+BASE      = os.path.dirname(os.path.abspath(__file__))
 WOKWI_DIR = f'{BASE}/wokwi_sim'
 DATA_DIR  = f'{BASE}/data'
 MODEL     = f'{BASE}/wokwi_sim/kitchen_clf.pkl'
@@ -151,7 +151,7 @@ if not os.path.exists(SYNTHETIC):
     print("  ✗ synthetic.csv not found — run train.py first!")
     exit()
 
-syn_df   = pd.read_csv(SYNTHETIC)
+syn_df   = pd.read_csv(SYNTHETIC, float_precision='round_trip')
 combined = pd.concat([syn_df, updated], ignore_index=True) \
            if not updated.empty else syn_df
 combined.to_csv(COMBINED, index=False)
@@ -159,13 +159,18 @@ print(f"  Synthetic : {len(syn_df):>7} samples")
 print(f"  Wokwi     : {len(updated):>7} samples")
 print(f"  Combined  : {len(combined):>7} samples")
 
-# ── STEP 4: Retrain ──────────────────────────────────────────
+# ── STEP 4: Retrain (stratified grouped split — no trajectory leakage,
+#            AND proportional class representation in every fold; must
+#            match train.py's split method exactly for reproducibility) ──
 print(f"\n[4/5] Retraining Random Forest...")
 X = combined[FEATURE_COLS].values
 y = combined['label'].values
+groups = combined['source'].values   # one group per independent trajectory/run
 
-X_tr,X_te,y_tr,y_te = train_test_split(
-    X, y, test_size=0.2, random_state=42, stratify=y)
+sgkf_split = StratifiedGroupKFold(n_splits=5, shuffle=True, random_state=42)
+train_idx, test_idx = next(sgkf_split.split(X, y, groups))
+X_tr, X_te = X[train_idx], X[test_idx]
+y_tr, y_te = y[train_idx], y[test_idx]
 
 clf = RandomForestClassifier(
     n_estimators=100,
@@ -178,7 +183,15 @@ clf.fit(X_tr, y_tr)
 
 train_acc = clf.score(X_tr, y_tr)*100
 test_acc  = clf.score(X_te, y_te)*100
-cv        = cross_val_score(clf, X, y, cv=5)*100
+
+sgkf = StratifiedGroupKFold(n_splits=5, shuffle=True, random_state=42)
+cv_scores = []
+for tr_i, te_i in sgkf.split(X, y, groups):
+    m = RandomForestClassifier(n_estimators=100, max_depth=6, min_samples_leaf=10,
+                                class_weight='balanced', random_state=42)
+    m.fit(X[tr_i], y[tr_i])
+    cv_scores.append(m.score(X[te_i], y[te_i]))
+cv = np.array(cv_scores)*100
 
 print(f"  Training accuracy   : {train_acc:.2f}%")
 print(f"  Test accuracy       : {test_acc:.2f}%")
