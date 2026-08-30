@@ -1,0 +1,11 @@
+                precision    recall  f1-score   support
+
+Normal Cooking       0.94      0.99      0.96      7055
+ Milk Boilover       1.00      0.98      0.99      3448
+      Gas Leak       1.00      0.99      1.00      3156
+  Timeout Risk       0.99      0.95      0.97     10446
+     Flame-out       0.95      1.00      0.97      4013
+
+      accuracy                           0.97     28118
+     macro avg       0.97      0.98      0.98     28118
+  weighted avg       0.97      0.97      0.97     28118

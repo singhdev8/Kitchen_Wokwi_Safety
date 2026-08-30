@@ -1,0 +1,6 @@
+Training accuracy: 97.02%
+Test accuracy (grouped split): 97.21%
+Grouped 5-fold CV accuracy: 96.66% +/- 0.48%
+Macro AUC (OvR): 0.9989
+Bootstrap 95% CI accuracy: 95.88-98.24%
+Bootstrap 95% CI macro-F1: 95.51-98.51%
