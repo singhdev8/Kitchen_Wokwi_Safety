@@ -12,14 +12,18 @@ import joblib
 import os
 import warnings
 from sklearn.ensemble import RandomForestClassifier
-from sklearn.model_selection import train_test_split, cross_val_score
-from sklearn.metrics import confusion_matrix, ConfusionMatrixDisplay
+from sklearn.model_selection import (train_test_split, cross_val_score,
+                                      GroupShuffleSplit, GroupKFold,
+                                      StratifiedGroupKFold)
+from sklearn.metrics import (confusion_matrix, ConfusionMatrixDisplay,
+                              classification_report, roc_auc_score)
+from sklearn.preprocessing import label_binarize
 
 warnings.filterwarnings('ignore')
 np.random.seed(42)
 
 # ── PATHS ─────────────────────────────────────────────────────
-BASE     = '/Users/devkaransinghsarkaria/kitchen_safety'
+BASE     = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = f'{BASE}/data'
 OUT_DIR  = f'{BASE}/outputs'
 MODEL    = f'{BASE}/wokwi_sim/kitchen_clf.pkl'
@@ -348,58 +352,91 @@ def extract_features(t, temp, gas, presence, W):
     return np.array(X)
 
 # ── Build dataset with per‑class runs ─────────────────────────
+# Thin classes (Normal/Boilover/Timeout/Flame-out) boosted from 6→30 runs.
+# Root cause this fixes: with only 6 synthetic + a handful of Wokwi runs,
+# a single random GroupShuffleSplit(20%) draw could allocate as few as
+# 2 test-set trajectories to a class (confirmed: Normal Cooking got only
+# 2 in the original split) -- bootstrap-resampling 2 groups is inherently
+# unstable, which is why the macro-F1 95% CI was 69.68-96.10%. More runs
+# per class gives StratifiedGroupKFold (below) enough groups per class to
+# guarantee proportional representation in every fold.
 RUNS_PER_CLASS = {
-    0: 6,   # Normal Cooking
-    1: 6,   # Milk Boilover
-    2: 20,  # Gas Leak (boosted)
-    3: 6,   # Timeout Risk
-    4: 6,   # Flame-out
+    0: 30,  # Normal Cooking (was 6)
+    1: 30,  # Milk Boilover (was 6)
+    2: 20,  # Gas Leak (already boosted, unchanged)
+    3: 30,  # Timeout Risk (was 6)
+    4: 30,  # Flame-out (was 6)
 }
 
-X_all, y_all = [], []
+X_all, y_all, src_all = [], [], []
 print("Generating synthetic dataset...")
 
 for (gen_fn, label, name) in GENERATORS:
     total = 0
     runs = RUNS_PER_CLASS[label]
-    for _ in range(runs):
+    for run_i in range(runs):
         t, temp, gas, presence = gen_fn()
         Xsc = extract_features(t, temp, gas, presence, W)
+        run_id = f"synthetic_{name.replace(' ','')}_{run_i:03d}"
         X_all.append(Xsc)
         y_all.append(np.full(len(Xsc), label))
+        src_all.append(np.full(len(Xsc), run_id, dtype=object))
         total += len(Xsc)
     print(f"  {name:<20} → {runs} runs, {total} samples")
 
 X = np.vstack(X_all)
 y = np.concatenate(y_all)
+src = np.concatenate(src_all)
 print(f"\n✅ Synthetic dataset: {X.shape[0]} samples × {X.shape[1]} features")
 
 # ── Save synthetic.csv ────────────────────────────────────────
+# NOTE: 'source' now holds a unique per-run id (not the constant string
+# 'synthetic') so that train/test splitting can be done at the trajectory
+# level and avoid leaking adjacent sliding-window samples across the split.
 syn_df = pd.DataFrame(X, columns=FEATURE_COLS)
 syn_df['label']      = y
 syn_df['class_name'] = syn_df['label'].map({i:n for i,n in enumerate(CLASS_NAMES)})
-syn_df['source']     = 'synthetic'
+syn_df['source']     = src
 syn_df.to_csv(f'{DATA_DIR}/synthetic.csv', index=False)
 print(f"✅ Saved: data/synthetic.csv")
 
 # ── Check for Wokwi data and merge ───────────────────────────
 wokwi_csv = f'{BASE}/wokwi_sim/wokwi_logs.csv'
 if os.path.exists(wokwi_csv):
-    wok_df   = pd.read_csv(wokwi_csv)
+    wok_df   = pd.read_csv(wokwi_csv)          # 'source' = originating log file = its group id
     combined = pd.concat([syn_df, wok_df], ignore_index=True)
     combined.to_csv(f'{DATA_DIR}/combined_dataset.csv', index=False)
     X_train_data = combined[FEATURE_COLS].values
     y_train_data = combined['label'].values
-    print(f"✅ Merged with Wokwi data → {len(combined)} total samples")
+    groups_data  = combined['source'].values    # one group per independent trajectory
+    print(f"✅ Merged with Wokwi data → {len(combined)} total samples across "
+          f"{combined['source'].nunique()} independent runs")
 else:
     X_train_data = X
     y_train_data = y
+    groups_data  = src
     print("ℹ  No wokwi_logs.csv found — training on synthetic only")
 
-# ── Train ─────────────────────────────────────────────────────
-X_tr, X_te, y_tr, y_te = train_test_split(
-    X_train_data, y_train_data, test_size=0.2, random_state=42,
-    stratify=y_train_data)
+# ── Train — STRATIFIED grouped split: no trajectory's sliding-window
+# samples leak across train/test (Reviewer #2's leakage concern), AND
+# each class gets proportional representation in the test set (fixes
+# the "Normal Cooking got only 2 test runs" small-group instability
+# that was driving the 69.68-96.10% bootstrap CI width).
+sgkf_split = StratifiedGroupKFold(n_splits=5, shuffle=True, random_state=42)
+train_idx, test_idx = next(sgkf_split.split(X_train_data, y_train_data, groups_data))
+X_tr, X_te = X_train_data[train_idx], X_train_data[test_idx]
+y_tr, y_te = y_train_data[train_idx], y_train_data[test_idx]
+groups_te  = groups_data[test_idx]
+print(f"  Stratified grouped split: {len(train_idx)} train rows / {len(test_idx)} test rows "
+      f"({len(set(groups_data[train_idx]))} train runs / {len(set(groups_te))} test runs)")
+# Report per-class test-run counts so any remaining thin class is visible,
+# not silently hidden the way the old GroupShuffleSplit's imbalance was.
+test_class_counts = pd.Series(y_train_data[test_idx]).map(
+    {i: n for i, n in enumerate(CLASS_NAMES)}).value_counts()
+test_run_counts = (pd.DataFrame({'source': groups_data[test_idx], 'label': y_train_data[test_idx]})
+                    .assign(class_name=lambda d: d['label'].map({i: n for i, n in enumerate(CLASS_NAMES)}))
+                    .groupby('class_name')['source'].nunique())
+print(f"  Test-set independent runs per class:\n{test_run_counts.to_string()}")
 
 clf = RandomForestClassifier(
     n_estimators=100,
@@ -412,7 +449,17 @@ clf.fit(X_tr, y_tr)
 
 train_acc = clf.score(X_tr, y_tr) * 100
 test_acc  = clf.score(X_te, y_te) * 100
-cv        = cross_val_score(clf, X_train_data, y_train_data, cv=5) * 100
+
+# Stratified grouped 5-fold CV -- no run's windows split across folds,
+# AND each class kept proportionally represented in every fold.
+sgkf = StratifiedGroupKFold(n_splits=5, shuffle=True, random_state=42)
+cv_scores = []
+for tr_i, te_i in sgkf.split(X_train_data, y_train_data, groups_data):
+    m = RandomForestClassifier(n_estimators=100, max_depth=6, min_samples_leaf=10,
+                                class_weight='balanced', random_state=42)
+    m.fit(X_train_data[tr_i], y_train_data[tr_i])
+    cv_scores.append(m.score(X_train_data[te_i], y_train_data[te_i]))
+cv = np.array(cv_scores) * 100
 
 print(f"\n{'─'*45}")
 print(f"  Training accuracy   : {train_acc:.2f}%")
@@ -432,6 +479,56 @@ plt.tight_layout()
 plt.savefig(f'{OUT_DIR}/confusion_matrix.png', dpi=150, bbox_inches='tight')
 plt.close()
 print(f"✅ Saved: outputs/confusion_matrix.png")
+
+# ── Per-class precision/recall/F1 + ROC-AUC (Reviewer #2, item 5) ────
+report_txt = classification_report(y_te, y_pred, labels=list(range(5)),
+                                    target_names=CLASS_NAMES, zero_division=0)
+print("\nPer-class classification report (RF, grouped test split):")
+print(report_txt)
+with open(f'{OUT_DIR}/classification_report.txt', 'w') as f:
+    f.write(report_txt)
+
+y_proba = clf.predict_proba(X_te)
+y_te_bin = label_binarize(y_te, classes=list(range(5)))
+try:
+    macro_auc = roc_auc_score(y_te_bin, y_proba, average='macro', multi_class='ovr')
+    per_class_auc = roc_auc_score(y_te_bin, y_proba, average=None, multi_class='ovr')
+    print(f"Macro AUC (one-vs-rest): {macro_auc:.4f}")
+    for cname, a in zip(CLASS_NAMES, per_class_auc):
+        print(f"  {cname:<16}: AUC = {a:.4f}")
+except ValueError as e:
+    macro_auc = np.nan
+    print(f"ROC-AUC could not be computed: {e}")
+
+# ── Bootstrap 95% CI at the RUN level (not per-window) ────────────
+# Resampling individual sliding-window rows would treat correlated
+# windows from the same run as independent, understating uncertainty.
+from sklearn.metrics import accuracy_score, f1_score as f1_metric
+rng_boot = np.random.default_rng(42)
+unique_test_groups = np.unique(groups_te)
+group_to_rows = {g: np.where(groups_te == g)[0] for g in unique_test_groups}
+B = 1000
+boot_acc, boot_f1 = [], []
+for _ in range(B):
+    sampled_groups = rng_boot.choice(unique_test_groups, size=len(unique_test_groups), replace=True)
+    idxs = np.concatenate([group_to_rows[g] for g in sampled_groups])
+    boot_acc.append(accuracy_score(y_te[idxs], y_pred[idxs]) * 100)
+    boot_f1.append(f1_metric(y_te[idxs], y_pred[idxs], average='macro', zero_division=0) * 100)
+boot_acc, boot_f1 = np.array(boot_acc), np.array(boot_f1)
+acc_ci = np.percentile(boot_acc, [2.5, 97.5])
+f1_ci  = np.percentile(boot_f1,  [2.5, 97.5])
+print(f"\nBootstrap (run-level, B={B}) 95% CI:")
+print(f"  Accuracy  = {test_acc:.2f}% (95% CI: {acc_ci[0]:.2f}-{acc_ci[1]:.2f}%)")
+print(f"  Macro-F1  = {boot_f1.mean():.2f}% (95% CI: {f1_ci[0]:.2f}-{f1_ci[1]:.2f}%)")
+
+with open(f'{OUT_DIR}/rf_stats_summary.txt', 'w') as f:
+    f.write(f"Training accuracy: {train_acc:.2f}%\n")
+    f.write(f"Test accuracy (grouped split): {test_acc:.2f}%\n")
+    f.write(f"Grouped 5-fold CV accuracy: {cv.mean():.2f}% +/- {cv.std():.2f}%\n")
+    f.write(f"Macro AUC (OvR): {macro_auc:.4f}\n")
+    f.write(f"Bootstrap 95% CI accuracy: {acc_ci[0]:.2f}-{acc_ci[1]:.2f}%\n")
+    f.write(f"Bootstrap 95% CI macro-F1: {f1_ci[0]:.2f}-{f1_ci[1]:.2f}%\n")
+print(f"✅ Saved: outputs/classification_report.txt, outputs/rf_stats_summary.txt")
 
 # ── Feature importance ────────────────────────────────────────
 FEATURE_NAMES = ["Mean Temp","Mean Gas","dT/dt","dG/dt",
@@ -457,6 +554,74 @@ print(f"✅ Saved: outputs/feature_importance.png")
 # ── Save model ────────────────────────────────────────────────
 joblib.dump(clf, MODEL)
 print(f"✅ Saved: wokwi_sim/kitchen_clf.pkl")
+
+# ════════════════════════════════════════════════════════════════
+# PART 2b — ALTERNATIVE CLASSIFIER COMPARISON (Reviewer #2, item 3)
+# Same dataset, same grouped split, same evaluation protocol as the RF above.
+# ════════════════════════════════════════════════════════════════
+print("\n" + "="*60)
+print("  PART 2b — RF vs SVM vs XGBoost vs MLP")
+print("="*60)
+
+from sklearn.svm import SVC
+from sklearn.neural_network import MLPClassifier
+from sklearn.preprocessing import StandardScaler
+try:
+    from xgboost import XGBClassifier
+    HAS_XGB = True
+except ImportError:
+    HAS_XGB = False
+    print("  ⚠ xgboost not installed — skipping XGBoost (pip install xgboost)")
+try:
+    from lightgbm import LGBMClassifier
+    HAS_LGBM = True
+except ImportError:
+    HAS_LGBM = False
+    print("  ⚠ lightgbm not installed — skipping LightGBM (pip install lightgbm)")
+
+scaler = StandardScaler()
+X_tr_s = scaler.fit_transform(X_tr)
+X_te_s = scaler.transform(X_te)
+
+alt_models = {
+    'Random Forest': (clf, X_tr, X_te),   # reuse the already-trained model above
+    'SVM (RBF)': (SVC(kernel='rbf', C=10, gamma='scale', probability=True,
+                       class_weight='balanced', random_state=42), X_tr_s, X_te_s),
+    'MLP': (MLPClassifier(hidden_layer_sizes=(64, 32), max_iter=500,
+                           early_stopping=True, random_state=42), X_tr_s, X_te_s),
+}
+if HAS_XGB:
+    alt_models['XGBoost'] = (XGBClassifier(n_estimators=200, max_depth=6, learning_rate=0.1,
+                                            objective='multi:softprob', num_class=5,
+                                            eval_metric='mlogloss', random_state=42, verbosity=0),
+                              X_tr, X_te)
+if HAS_LGBM:
+    alt_models['LightGBM'] = (LGBMClassifier(n_estimators=200, max_depth=6, learning_rate=0.1,
+                                              class_weight='balanced', random_state=42, verbosity=-1),
+                               X_tr, X_te)
+
+comparison_rows = []
+for name, (model, Xtr_m, Xte_m) in alt_models.items():
+    if name != 'Random Forest':
+        model.fit(Xtr_m, y_tr)
+    pred = model.predict(Xte_m)
+    proba = model.predict_proba(Xte_m)
+    acc = accuracy_score(y_te, pred) * 100
+    from sklearn.metrics import precision_recall_fscore_support
+    prec, rec, f1m, _ = precision_recall_fscore_support(y_te, pred, average='macro', zero_division=0)
+    wf1 = f1_metric(y_te, pred, average='weighted', zero_division=0) * 100
+    try:
+        auc = roc_auc_score(y_te_bin, proba, average='macro', multi_class='ovr')
+    except ValueError:
+        auc = np.nan
+    comparison_rows.append(dict(Model=name, Accuracy=round(acc,2), Precision=round(prec*100,2),
+                                 Recall=round(rec*100,2), Macro_F1=round(f1m*100,2),
+                                 Weighted_F1=round(wf1,2), AUC=round(auc,4) if not np.isnan(auc) else 'n/a'))
+    print(f"  {name:<15} Acc={acc:.2f}%  Macro-F1={f1m*100:.2f}%  Weighted-F1={wf1:.2f}%  AUC={auc:.4f}")
+
+comparison_df = pd.DataFrame(comparison_rows)
+comparison_df.to_csv(f'{OUT_DIR}/model_comparison.csv', index=False)
+print(f"✅ Saved: outputs/model_comparison.csv")
 
 # ════════════════════════════════════════════════════════════════
 # PART 3 — LAYER 3 PREDICTION ENGINE
