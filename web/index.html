@@ -155,7 +155,7 @@
       <li>All readings are simulated. Nothing has been tested on a real stove.</li>
       <li>On the real firmware only the rules run on the ESP32. The forest and the forecast run in Python, and here in JavaScript.</li>
       <li>The firmware makes its readings in code. The sensors on the board show those values; they don't produce them.</li>
-      <li>The forest learned whole runs, so it can name a flame-out while the pan is still heating. It also relies on noise patterns that real sensors may not share.</li>
+      <li>The forest relies partly on noise patterns in its training data that real sensors may not share.</li>
       <li>The cool-down after a shutoff is drawn for the demo. The firmware simply stops reading.</li>
     </ul>
   </div>

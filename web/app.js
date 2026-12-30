@@ -123,7 +123,6 @@ function narrate(i, held) {
     else if (seen('forecast') && e.forecast < shutoff && rule.id === 1) text += ` The forecast saw it coming ${pretty(shutoff - e.forecast)} earlier.`;
     else text += ' The forest was never 80% sure, so only the rule acted.';
     if (S.manual && rule.id === 1 && run.cls[shutoff] === NORMAL && seen('forecast') && e.forecast < shutoff) text = `Rule 1 cut the gas, and the forecast warned first. The forest still says normal cooking: its training boil-overs had cleaner sensors than this one. That is why there are three layers. Press Restart to try again.`;
-    else if (!S.manual && S.key === 'flameout' && e.alert != null && e.alert < run.flameOff) text += ' It spoke before the flame even died, because it learned how these runs heat up.';
     else if (!S.manual && e.overflow != null && e.overflow > shutoff && i >= e.overflow) text += ` Left on, the milk would have boiled over at ${eventTime(e.overflow)}.`;
     return [text, 'stop'];
   }
