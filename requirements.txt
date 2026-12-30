@@ -1,0 +1,10 @@
+joblib
+matplotlib
+numpy
+pandas
+scikit-learn
+statsmodels
+
+# Only for the model comparison in train.py
+lightgbm
+xgboost

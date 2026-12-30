@@ -1,4 +1,5 @@
-wokwi_sim/build/
 __pycache__/
 *.pyc
 .DS_Store
+.vscode/
+wokwi_sim/build/

@@ -1,164 +1,78 @@
 # Smart Kitchen Safety System
 
-### Hybrid Rule-Based and Machine Learning Approach with Predictive Hazard Detection
+Code for the paper *Smart Kitchen Safety System: Hybrid Rule-Based and Machine Learning Approach with Predictive Hazard Detection*.
 
----
+It detects gas leaks, milk boil-overs, flame-outs and stoves left unattended, using temperature, gas and motion readings. All data is simulated. An ESP32 version of the rules runs in the [Wokwi](https://wokwi.com) simulator.
 
-## Project Overview
+![Temperature forecast and actual temperature during a boil-over](outputs/layer3_overflow_zoom.png)
 
-This repository contains supplementary information for the research paper:
+## Three layers
 
-**"Smart Kitchen Safety System: Hybrid Rule-Based and Machine Learning Approach with Predictive Hazard Detection."**
+1. **Rules** switch off the stove when a reading crosses a limit.
+2. **A Random Forest** looks at the last 30 seconds and names the hazard, often before a rule fires. It raises an alert only above 80% confidence.
+3. **A linear forecast** estimates the temperature 60 seconds ahead to warn of a boil-over.
 
-The project presents a **three-layer intelligent kitchen safety framework** that combines deterministic safety rules, machine learning, and predictive analytics to detect hazardous situations before they become critical.
+The rules run in the ESP32 firmware. The classifier and the forecast run in Python.
 
-Unlike conventional kitchen safety systems that react only after a dangerous event has occurred, the proposed system provides **early warnings** and **automatic protective actions** using environmental sensor data.
+## Results
 
----
+| | |
+|---|---|
+| Test accuracy | 97.21% (95% CI 95.88 to 98.24%) |
+| 5-fold cross-validation | 96.66% ± 0.48% |
+| Gas leak alert before the rule | 150 s on average (69 to 285 s, 30 of 30 trials) |
+| Boil-over alert before the rule | 43 s on average (16 to 84 s, 30 of 30 trials) |
+| Forecast before reaching 100 °C | 98 s on average (30 of 30 trials) |
 
-## Research Objectives
+Runs are never split between training and test data, so neighbouring windows from one run can't leak across.
 
-The proposed framework aims to:
+Other classifiers on the same split:
 
-* Detect LPG gas leakage.
-* Predict milk/food boil-over before overflow occurs.
-* Identify flame-out conditions.
-* Detect prolonged unattended cooking.
-* Reduce household kitchen accidents through intelligent decision making.
-* Provide early warning instead of only reactive protection.
+| Model | Accuracy | Macro-F1 |
+|---|---|---|
+| Random Forest | 97.21% | 97.66% |
+| SVM (RBF) | 98.47% | 98.88% |
+| XGBoost | 98.33% | 98.44% |
+| LightGBM | 98.26% | 98.52% |
+| MLP | 98.25% | 98.65% |
 
----
+With added sensor noise, drift and dropouts, the Random Forest falls to 94.12% (mild), 84.68% (moderate) and 73.92% (severe). Full tables are in `outputs/`.
 
-## System Architecture
+## Running it
 
-The system consists of three cooperative decision layers.
+```bash
+pip install -r requirements.txt
+python train.py
+```
 
-### Layer 1 — Rule-Based Safety Engine
+This builds the dataset, trains the model and draws the figures. Expect several minutes, mostly for the SVM. Results can differ slightly from the table with other library versions.
 
-A deterministic safety engine continuously monitors sensor values and immediately performs protective actions whenever predefined safety conditions are satisfied.
+| Script | What it does |
+|---|---|
+| `train.py` | Dataset, training, model comparison, main figures |
+| `pipeline.py` | Adds new simulator logs and retrains |
+| `bridge.py` | Compares the rules and the classifier on one log |
+| `threshold_selection.py` | Chooses the 80% confidence limit |
+| `evaluate_gas_leak_leadtimes.py` | Gas leak lead times |
+| `boilover_leadtime_evaluation.py` | Boil-over lead times |
+| `layer3_forecast_comparison.py` | Linear forecast against AR(1), Holt and ARIMA |
+| `robustness_sweep.py` | Accuracy with noisy sensors |
+| `generate_wokwi_logs.py`, `generate_augmented_logs.py` | Create extra logs in the firmware's format |
+| `common.py` | Generators, features and rules shared by the scripts |
 
-Detected hazards include:
+To run the firmware, install `arduino-cli` (with the ESP32 core and the LiquidCrystal I2C library) and `wokwi-cli`:
 
-* Boil-over
-* Gas leakage
-* Flame-out
-* Timeout due to prolonged absence
+```bash
+cd wokwi_sim
+arduino-cli compile --fqbn esp32:esp32:esp32 --output-dir build .
+wokwi-cli --serial-log-file serial_output.txt --timeout 120000 .
+```
 
-This layer is responsible for guaranteed safety shutdown.
+Choose the scenario at the top of `wokwi_sim.ino`, or set `DEMO_MODE` to cycle through all five.
 
----
+## Limits
 
-### Layer 2 — Machine Learning Classifier
-
-A Random Forest model analyzes multiple sensor features simultaneously to recognize cooking conditions.
-
-The classifier categorizes the environment into:
-
-* Normal Cooking
-* Boil-over Risk
-* Gas Leak
-* Timeout Risk
-* Flame-out
-
-Instead of relying on fixed thresholds, this layer learns complex relationships among sensor readings to recognize hazardous situations earlier.
-
----
-
-### Layer 3 — Predictive Forecasting
-
-The forecasting layer estimates future system behaviour using recent sensor trends.
-
-It provides:
-
-* Early boil-over prediction
-* Burn-risk estimation
-* Forgetfulness probability estimation
-* Future temperature forecasting
-
-This enables proactive alerts before dangerous conditions actually occur.
-
----
-
-## Hardware Platform
-
-The embedded implementation was validated using an ESP32-based simulation.
-
-The virtual prototype includes:
-
-* ESP32
-* Temperature sensor
-* LPG gas sensor
-* PIR motion sensor
-* Relay module
-* Buzzer
-* 16×2 LCD display
-* User control buttons
-
-Simulation and firmware validation were performed using the **Wokwi** platform.
-
----
-
-## Key Contributions
-
-* Hybrid Rule-Based + Machine Learning architecture
-* Three-layer intelligent safety framework
-* Predictive hazard detection
-* Early warning mechanism
-* Automatic relay shutdown
-* Embedded ESP32 implementation
-* Real-time simulation validation
-* Lightweight architecture suitable for IoT deployment
-
----
-
-## Experimental Highlights
-
-The proposed framework achieved:
-
-* Approximately **97% classification accuracy**
-* Gas leak detected **25 seconds earlier** than conventional threshold detection
-* Boil-over predicted approximately **107 seconds in advance**
-* Five kitchen scenarios successfully validated
-
-These results demonstrate the effectiveness of combining rule-based reasoning with machine learning and predictive forecasting.
-
----
-
-## Repository Contents
-
-This supplementary repository intentionally **does not include the implementation source code**.
-
-It provides documentation describing the proposed architecture, methodology, and research contribution while protecting the underlying implementation.
-
----
-
-## Citation
-
-If you use or reference this work, please cite:
-
-**Devkaran Singh Sarkaria**
-
-*Smart Kitchen Safety System: Hybrid Rule-Based and Machine Learning Approach with Predictive Hazard Detection.*
-
-Punjab Engineering College, Chandigarh, India.
-
----
-
-## Contact
-
-**Devkaran Singh Sarkaria**
-
-Punjab Engineering College (PEC)
-Chandigarh – 160012, India
-
-📧 Email: [d522kss@gmail.com](mailto:d522kss@gmail.com)
-
-📞 Phone: +91 7973820938
-
----
-
-  ## NOTE
-
-The implementation source code is not included in this supplementary material.
-
-This repository is intended solely to provide supporting documentation for the associated research paper. The software implementation remains the intellectual property of the author and may be shared separately for academic collaboration or research purposes upon request.
+- Nothing here has been tested with real sensors or a real stove.
+- The lead times come from the same generators as the training data, with new random seeds. Leaks that behave differently may give other results.
+- On the firmware's own gas leak log (`serial_output.txt`), the classifier stays below 80% confidence, so only the rule fires.
+- The firmware generates its readings in code instead of reading the sensors in the circuit. It also uses a lower gas limit (350 ppm instead of 400) and a shorter timeout (90 s instead of 45 min), to keep simulations short.
