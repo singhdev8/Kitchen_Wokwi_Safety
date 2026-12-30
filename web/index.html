@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Smart kitchen safety</title>
+<meta name="claude:search" content="An interactive simulation of a kitchen safety system. Pick a milk boil-over, gas leak, unattended stove or flame-out, or control the stove yourself, and watch an ESP32 circuit, a Random Forest classifier and a temperature forecast react. Dark teal page with an illustrated stove beside a working circuit board, live charts, 100 voting decision trees, equations and firmware code. Similar to a Wokwi simulator.">
+<meta name="description" content="Watch an ESP32, a Random Forest and a temperature forecast guard the same stove.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="wrap">
+  <div>
+    <h1>Smart kitchen safety</h1>
+    <p>An ESP32, a Random Forest and a forecast watch the same stove. Pick a hazard and see which one notices first.</p>
+  </div>
+  <a class="button" href="https://github.com/singhdev8/Kitchen_Wokwi_Safety">View the code</a>
+</header>
+
+<main>
+<nav class="wrap tabs" id="tabs" aria-label="Scenario"></nav>
+
+<section class="wrap" aria-label="Simulation">
+  <div class="bench">
+    <figure class="kitchen" id="kitchen"></figure>
+    <figure class="circuit" id="circuit"></figure>
+  </div>
+  <p class="swipe">Swipe the board sideways to see the LCD and the relay.</p>
+
+  <p class="say" id="say" aria-live="polite">Loading the trained model…</p>
+
+  <div class="transport">
+    <button id="play" class="primary">Pause</button>
+    <button id="again">Restart</button>
+    <button id="fresh">New random run</button>
+    <label class="field">Speed
+      <select id="speed"><option value="1">1×</option><option value="5">5×</option><option value="10">10×</option><option value="30">30×</option><option value="60">60×</option></select>
+    </label>
+    <label class="field" id="source-field">Readings from
+      <select id="source"><option value="full">Full-length run (Python)</option><option value="firmware">Firmware script (.ino)</option></select>
+    </label>
+    <button id="sound" aria-pressed="false">Sound off</button>
+    <output id="clock">0 s</output>
+  </div>
+
+  <div class="race" id="race">
+    <div class="markers" id="markers"></div>
+    <input type="range" id="scrub" min="0" max="100" value="0" aria-label="Position in the run">
+  </div>
+
+  <div class="hands" id="hands" hidden>
+    <label>Burner <output id="burner-out">50%</output><input type="range" id="burner" min="0" max="100" step="5" value="50"></label>
+    <label>Gas leak <output id="leak-out">none</output><input type="range" id="leak" min="0" max="3" step="0.1" value="0"></label>
+    <div>
+      <button id="blow">Blow out the flame</button>
+      <button id="person" aria-pressed="true">Person is here</button>
+    </div>
+  </div>
+</section>
+
+<section class="wrap layers" aria-label="The three layers">
+  <article id="layer-rules">
+    <h2>Rules on the ESP32</h2>
+    <p class="big" id="rule-state">Watching</p>
+    <ul class="conds" id="conds"></ul>
+  </article>
+  <article id="layer-forest">
+    <h2>Random Forest</h2>
+    <p class="big" id="forest-state">Collecting 30 s</p>
+    <div class="probs" id="probs"></div>
+  </article>
+  <article id="layer-forecast">
+    <h2>Forecast</h2>
+    <p class="big" id="forecast-state">Collecting 30 s</p>
+    <dl class="meters" id="meters"></dl>
+  </article>
+</section>
+
+<section class="wrap" aria-label="Sensor readings">
+  <h2 class="title">What the sensors read</h2>
+  <canvas id="chart-temp" class="chart" role="img" aria-label="Temperature over time with the 60-second forecast"></canvas>
+  <canvas id="chart-gas" class="chart short" role="img" aria-label="Gas reading over time with the rule limit"></canvas>
+  <canvas id="chart-class" class="chart strip" role="img" aria-label="Motion sensor and classifier result over time"></canvas>
+</section>
+
+<section class="band">
+  <div class="wrap">
+    <h2 class="title">Inside the Random Forest</h2>
+    <p class="lead">This is the trained model from the repository, running in your browser. Every second it turns the last 30 readings into nine numbers, and 100 decision trees vote on them. Pick a tree to follow its reasoning.</p>
+    <div class="forest">
+      <div>
+        <h3>Nine numbers</h3>
+        <table id="features"><thead><tr><th>Feature</th><th>Now</th><th>Weight</th></tr></thead><tbody></tbody></table>
+      </div>
+      <div>
+        <h3>100 trees</h3>
+        <div class="trees" id="trees"></div>
+        <p class="key" id="tree-key"></p>
+      </div>
+      <div>
+        <h3 id="tree-name">Tree 1</h3>
+        <ol class="path" id="path"></ol>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="wrap">
+  <h2 class="title">The maths, with live numbers</h2>
+  <div class="maths" id="maths"></div>
+</section>
+
+<section class="band">
+  <div class="wrap">
+    <h2 class="title">Serial monitor and source code</h2>
+    <div class="code-grid">
+      <div>
+        <h3>Serial output</h3>
+        <pre id="serial" tabindex="0"></pre>
+      </div>
+      <div>
+        <div class="code-tabs" id="code-tabs"></div>
+        <pre id="code" tabindex="0"></pre>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="wrap">
+  <h2 class="title">One run could be luck, so here are 100</h2>
+  <p class="lead">Your browser generates 100 random kitchens for the chosen scenario and runs all three layers on each. A line joins the forest's first alert to the moment the rule fires.</p>
+  <div class="many">
+    <dl id="many-stats"></dl>
+    <canvas id="many" class="chart tall" role="img" aria-label="First alert and rule time in 100 runs"></canvas>
+  </div>
+  <button id="many-again">Run another 100</button>
+</section>
+
+<section class="wrap close">
+  <div>
+    <h2 class="title">Measured results</h2>
+    <dl class="results">
+      <div><dt>Test accuracy</dt><dd>97.21%</dd><dd>95% CI 95.88 to 98.24%</dd></div>
+      <div><dt>Gas leak alert before the rule</dt><dd>150 s</dd><dd>mean of 30 runs, 69 to 285 s</dd></div>
+      <div><dt>Boil-over alert before the rule</dt><dd>43 s</dd><dd>mean of 30 runs, 16 to 84 s</dd></div>
+      <div><dt>Forecast error 60 s ahead</dt><dd>1.22 °C</dd><dd>mean absolute error, 30 runs</dd></div>
+    </dl>
+    <p class="small">From the Python scripts in the repository, on simulated data.</p>
+  </div>
+  <div>
+    <h2 class="title">What this demo leaves out</h2>
+    <ul class="limits">
+      <li>All readings are simulated. Nothing has been tested on a real stove.</li>
+      <li>On the real firmware only the rules run on the ESP32. The forest and the forecast run in Python, and here in JavaScript.</li>
+      <li>The firmware makes its readings in code. The sensors on the board show those values; they don't produce them.</li>
+      <li>The forest learned whole runs, so it can name a flame-out while the pan is still heating. It also relies on noise patterns that real sensors may not share.</li>
+      <li>The cool-down after a shutoff is drawn for the demo. The firmware simply stops reading.</li>
+    </ul>
+  </div>
+</section>
+</main>
+
+<footer class="wrap"><a href="https://github.com/singhdev8/Kitchen_Wokwi_Safety">Kitchen_Wokwi_Safety on GitHub</a></footer>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>

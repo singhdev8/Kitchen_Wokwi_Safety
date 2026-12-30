@@ -4,13 +4,33 @@ Code for the paper *Smart Kitchen Safety System: Hybrid Rule-Based and Machine L
 
 It detects gas leaks, milk boil-overs, flame-outs and stoves left unattended, using temperature, gas and motion readings. All data is simulated. An ESP32 version of the rules runs in the [Wokwi](https://wokwi.com) simulator.
 
-![Temperature forecast and actual temperature during a boil-over](outputs/layer3_overflow_zoom.png)
+![The web demo during a milk boil-over](docs/web-demo.gif)
+
+## Web demo
+
+The `web` folder holds a simulation of the whole system: the stove, the Wokwi circuit and all three layers. It runs the trained Random Forest itself in the browser, not a recording. Pick a milk boil-over, gas leak, unattended stove or flame-out, or work the burner yourself.
+
+```bash
+cd web
+python -m http.server 8000
+```
+
+Then open http://localhost:8000. There is nothing to build.
+
+- **Two sources of readings**: full-length runs like the Python ones, or the short script inside `wokwi_sim.ino`.
+- **Inside the model**: the nine features, the votes of all 100 trees, and the path through any one of them.
+- **The maths**: the line fit, the forecast and the averages, with the current numbers filled in.
+- **100 runs at once**: how early the classifier warns across 100 random kitchens.
+
+After retraining, run `python web/export_model.py` to update the demo's model. `npm test` in `web` checks that the JavaScript still agrees with scikit-learn.
 
 ## Three layers
 
 1. **Rules** switch off the stove when a reading crosses a limit.
 2. **A Random Forest** looks at the last 30 seconds and names the hazard, often before a rule fires. It raises an alert only above 80% confidence.
 3. **A linear forecast** estimates the temperature 60 seconds ahead to warn of a boil-over.
+
+![Temperature forecast and actual temperature during a boil-over](outputs/layer3_overflow_zoom.png)
 
 The rules run in the ESP32 firmware. The classifier and the forecast run in Python.
 
@@ -59,6 +79,7 @@ This builds the dataset, trains the model and draws the figures. Expect several 
 | `robustness_sweep.py` | Accuracy with noisy sensors |
 | `generate_wokwi_logs.py`, `generate_augmented_logs.py` | Create extra logs in the firmware's format |
 | `common.py` | Generators, features and rules shared by the scripts |
+| `web/export_model.py` | Exports the trained model for the web demo |
 
 To run the firmware, install `arduino-cli` (with the ESP32 core and the LiquidCrystal I2C library) and `wokwi-cli`:
 
