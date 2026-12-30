@@ -4,11 +4,15 @@ Code for the paper *Smart Kitchen Safety System: Hybrid Rule-Based and Machine L
 
 It detects gas leaks, milk boil-overs, flame-outs and stoves left unattended, using temperature, gas and motion readings. All data is simulated. An ESP32 version of the rules runs in the [Wokwi](https://wokwi.com) simulator.
 
-![The web demo during a milk boil-over](docs/web-demo.gif)
+**Try it: https://smart-kitchen-safety.onrender.com**
+
+[![The web demo during a milk boil-over](docs/web-demo.gif)](https://smart-kitchen-safety.onrender.com)
 
 ## Web demo
 
 The `web` folder holds a simulation of the whole system: the stove, the Wokwi circuit and all three layers. It runs the trained Random Forest itself in the browser, not a recording. Pick a milk boil-over, gas leak, unattended stove or flame-out, or work the burner yourself.
+
+It is online at https://smart-kitchen-safety.onrender.com. To run it on your own computer:
 
 ```bash
 cd web
